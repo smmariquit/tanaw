@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tanaw</title>
+<meta name="description" content="Tanaw finds land change of 0.5 ha or more along a coast on Sentinel-2 imagery, and lists the DPWH flood-control projects near it.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  /* Colour is kept for the data. The interface itself is ink on white. */
+  :root {
+    --surface: oklch(100% 0 0);
+    --surface-2: oklch(97% 0.004 240);
+    --rule: oklch(88% 0.006 240);
+    --ink: oklch(22% 0.015 240);
+    --ink-2: oklch(40% 0.015 240);
+    --ink-3: oklch(50% 0.012 240);
+    --gain: oklch(62% 0.19 45);
+    --loss: oklch(50% 0.14 250);
+    --small: oklch(70% 0.01 240);
+    --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+    --ease: cubic-bezier(0.25, 1, 0.5, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow-x: clip; }
+  body {
+    display: grid; grid-template-columns: minmax(340px, 420px) minmax(0, 1fr);
+    font: 15px/1.5 var(--font); color: var(--ink); background: var(--surface);
+    -webkit-font-smoothing: antialiased;
+  }
+  #map { height: 100%; min-height: 0; background: var(--surface-2); }
+  .panel { height: 100%; overflow-y: auto; padding: var(--s5); border-right: 1px solid var(--rule); }
+  h1, h2 { margin: 0; font-weight: 600; text-wrap: balance; }
+  h1 { font-size: 26px; letter-spacing: -0.02em; line-height: 1.15; }
+  h2 { font-size: 16px; margin-top: var(--s6); padding-top: var(--s4); border-top: 1px solid var(--ink); }
+  p { margin: var(--s2) 0 0; max-width: 60ch; text-wrap: pretty; }
+  .lede { color: var(--ink-2); }
+  .note { font-size: 13.5px; color: var(--ink-2); }
+  .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  a { color: inherit; text-underline-offset: 3px; }
+
+  .sw { display: inline-block; width: 11px; height: 11px; flex-shrink: 0; }
+  .sw.gain { background: var(--gain); }
+  .sw.loss { background: var(--loss); }
+  .dot { display: inline-block; flex-shrink: 0; border-radius: 50%; }
+  .dot.seen { width: 11px; height: 11px; background: var(--ink); }
+  .dot.none { width: 11px; height: 11px; box-shadow: inset 0 0 0 2px var(--ink); }
+  .dot.small { width: 8px; height: 8px; background: var(--small); }
+
+  button { font: inherit; color: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  .rows { list-style: none; margin: var(--s3) 0 0; padding: 0; border-top: 1px solid var(--rule); }
+  .rows button {
+    display: grid; align-items: baseline; gap: var(--s3); width: 100%; padding: 10px var(--s1);
+    border: 0; border-bottom: 1px solid var(--rule); background: none; text-align: left;
+    transition: background 0.15s var(--ease);
+  }
+  .rows button:hover { background: var(--surface-2); }
+  .rows button:active { background: var(--rule); }
+  .changes button { grid-template-columns: 11px 5.5em minmax(0, 1fr) auto; }
+  .pins button { grid-template-columns: 11px minmax(0, 1fr); }
+  .pins .desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .pins .meta { display: block; font-size: 13px; color: var(--ink-3); }
+  .rows .mark { align-self: center; justify-self: center; }
+  .muted { color: var(--ink-3); }
+
+  .filters { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
+  .filters button {
+    display: inline-flex; align-items: center; gap: var(--s2); min-height: 34px; padding: 0 var(--s3);
+    border: 1px solid var(--rule); background: var(--surface); font-size: 14px; white-space: nowrap;
+    transition: background 0.15s var(--ease), border-color 0.15s var(--ease);
+  }
+  .filters button:hover { border-color: var(--ink-3); }
+  .filters button[aria-pressed="true"] { border-color: var(--ink); background: var(--surface-2); font-weight: 500; }
+  .filters button:disabled { cursor: default; color: var(--ink-3); border-color: var(--rule); }
+
+  .leaflet-container { font: 14px/1.45 var(--font); }
+  .leaflet-popup-content-wrapper { border-radius: 2px; box-shadow: 0 2px 12px oklch(22% 0.015 240 / 0.25); }
+  .leaflet-popup-content { margin: 14px 16px; max-width: 300px; }
+  .pop dl { margin: 0; }
+  .pop dt { margin-top: var(--s2); font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
+  .pop dt:first-child { margin-top: 0; }
+  .pop dd { margin: 0; overflow-wrap: anywhere; }
+
+  @media (max-width: 760px) {
+    html, body { height: auto; }
+    body { display: flex; flex-direction: column; }
+    #map { order: -1; height: 52svh; flex-shrink: 0; }
+    .panel { height: auto; overflow: visible; padding: var(--s4); border-right: 0; }
+    .filters button { white-space: normal; text-align: left; padding: 6px var(--s3); }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main class="panel">
+  <h1>Tanaw</h1>
+  <p class="lede">Tanaw finds land change of 0.5 ha or more along a coast on Sentinel-2 imagery, and lists the DPWH flood-control projects near it.</p>
+  <p id="summary"></p>
+
+  <h2 id="changes-h">Land changes, __YEARS__</h2>
+  <ul class="rows changes" id="changes" aria-labelledby="changes-h"></ul>
+
+  <h2 id="pins-h">Flood-control projects near the coast</h2>
+  <p class="note">A label says what the imagery shows near a project. It doesn’t say what the project did or didn’t do.</p>
+  <div class="filters" id="filters" role="group" aria-label="Show projects by label"></div>
+  <ul class="rows pins" id="pins" aria-labelledby="pins-h"></ul>
+
+  <h2>How to read this</h2>
+  <p class="note">Most flood-control work is narrower than one 10 m pixel, so most projects get the label “too small to see at 10 m”.</p>
+  <p class="note">“Change seen” means a change sits close to the project. The change can come from something else nearby, such as a reclamation.</p>
+  <p class="note">“No change seen” means the imagery shows no change of 0.5 ha or more close to the project. It doesn’t mean the work wasn’t built.</p>
+  <p class="note">Project locations come from the DPWH export as published. Some may sit away from the real site.</p>
+
+  <h2>Sources</h2>
+  <p class="note">The imagery is Copernicus Sentinel-2 L2A from Earth Search. The basemap is from OpenStreetMap contributors. The projects come from the <a href="https://huggingface.co/datasets/bettergovph/dpwh-transparency-data">BetterGov DPWH export</a>, which is CC0.</p>
+  <p class="note">The method and the code are on <a href="https://github.com/smmariquit/tanaw">GitHub</a>, under the MIT license.</p>
+</main>
+<div id="map" role="region" aria-label="Map of land changes and flood-control projects"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const changes = __CHANGES__;
+const pins = __PINS__;
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+const ha = n => n.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const php = n => {
+  if (n == null) return "not listed";
+  const [d, s] = n >= 1e9 ? [1e9, "B"] : n >= 1e6 ? [1e6, "M"] : n >= 1e3 ? [1e3, "K"] : [1, ""];
+  return "₱" + (n / d).toLocaleString("en-US", { maximumFractionDigits: 1 }) + s;
+};
+const sentence = s => s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : "No description";
+
+const map = L.map("map");
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
+}).addTo(map);
+map.fitBounds(__BOUNDS__);
+
+const DIRS = { "water to land": "gain", "land to water": "loss" };
+const LABELS = [
+  { key: "change seen", cls: "seen", text: "Change seen" },
+  { key: "no change seen", cls: "none", text: "No change seen" },
+  { key: "too small to see at 10 m", cls: "small", text: "Too small to see at 10 m" },
+];
+
+function popup(rows) {
+  const box = el("div", "pop"), dl = el("dl");
+  for (const [k, v] of rows) if (v != null && v !== "") dl.append(el("dt", null, k), el("dd", null, String(v)));
+  box.append(dl);
+  return box;
+}
+
+// Changes: polygons and their list
+const changeList = document.getElementById("changes");
+const sorted = [...changes.features].sort((a, b) => b.properties.area_ha - a.properties.area_ha);
+for (const f of sorted) {
+  const p = f.properties, kind = DIRS[p.direction];
+  const layer = L.geoJSON(f, { style: { color: css("--" + kind), weight: 1.5, fillOpacity: 0.45 } })
+    .bindPopup(popup([["Change", p.direction], ["Area", ha(p.area_ha) + " ha"], ["First year seen", p.first_year]]))
+    .addTo(map);
+  const b = el("button");
+  b.type = "button";
+  b.append(el("span", "sw mark " + kind), el("span", "num", ha(p.area_ha) + " ha"), el("span", null, p.direction),
+    el("span", "num muted", p.first_year == null ? "" : "first seen " + p.first_year));
+  b.onclick = () => { map.fitBounds(layer.getBounds(), { maxZoom: 16 }); layer.openPopup(); };
+  const li = el("li");
+  li.append(b);
+  changeList.append(li);
+}
+if (!sorted.length) changeList.replaceWith(el("p", "note", "No change of 0.5 ha or more was found in this area."));
+
+// Pins: markers, filters and their list
+const order = Object.fromEntries(LABELS.map((l, i) => [l.key, i]));
+const markerStyle = {
+  "change seen": { radius: 6, color: css("--surface"), weight: 1.5, fillColor: css("--ink"), fillOpacity: 1 },
+  "no change seen": { radius: 6, color: css("--ink"), weight: 2, fillColor: css("--surface"), fillOpacity: 1 },
+  "too small to see at 10 m": { radius: 4, color: css("--surface"), weight: 1, fillColor: css("--small"), fillOpacity: 0.95 },
+};
+// Small grey pins are drawn first so the other two labels stay on top.
+const drawn = [...pins.features].sort((a, b) => order[b.properties.label] - order[a.properties.label]).map(f => {
+  const p = f.properties, [lon, lat] = f.geometry.coordinates;
+  const marker = L.circleMarker([lat, lon], markerStyle[p.label]).bindPopup(popup([
+    ["Label", LABELS[order[p.label]].text], ["Project, as the export prints it", p.description], ["Status", p.status],
+    ["Year", p.infraYear], ["Budget", php(p.budget)],
+    ["Distance to the nearest change", p.distance_to_change_m == null ? null : p.distance_to_change_m.toLocaleString("en-US") + " m"],
+    ["Contract", p.contractId],
+  ]));
+  return { p, marker };
+});
+
+const pinList = document.getElementById("pins");
+const filters = document.getElementById("filters");
+const counts = Object.fromEntries(LABELS.map(l => [l.key, drawn.filter(d => d.p.label === l.key).length]));
+// With many pins the list starts on the two labels worth reading first.
+const on = new Set(LABELS.filter(l => counts[l.key] && (drawn.length <= 30 || l.cls !== "small")).map(l => l.key));
+if (!on.size) LABELS.forEach(l => counts[l.key] && on.add(l.key));
+
+function render() {
+  pinList.replaceChildren();
+  const shown = drawn.filter(d => on.has(d.p.label)).sort((a, b) => order[a.p.label] - order[b.p.label] || (b.p.budget ?? 0) - (a.p.budget ?? 0));
+  for (const d of drawn) on.has(d.p.label) ? d.marker.addTo(map) : d.marker.remove();
+  for (const { p, marker } of shown) {
+    const b = el("button"), text = el("span");
+    b.type = "button";
+    text.append(el("span", "desc", sentence(p.description)),
+      el("span", "meta num", [p.status, p.infraYear, php(p.budget)].filter(Boolean).join(", ")));
+    b.append(el("span", "dot mark " + LABELS[order[p.label]].cls), text);
+    b.onclick = () => { map.setView(marker.getLatLng(), Math.max(map.getZoom(), 15)); marker.openPopup(); };
+    const li = el("li");
+    li.append(b);
+    pinList.append(li);
+  }
+  if (!shown.length) pinList.append(el("li", "note", drawn.length ? "Pick a label above to list its projects." : "No flood-control projects sit near this coast."));
+}
+for (const l of LABELS) {
+  const b = el("button");
+  b.type = "button";
+  b.disabled = !counts[l.key];
+  b.setAttribute("aria-pressed", on.has(l.key));
+  b.append(el("span", "dot " + l.cls), el("span", null, l.text), el("span", "num muted", counts[l.key]));
+  b.onclick = () => {
+    on.has(l.key) ? on.delete(l.key) : on.add(l.key);
+    b.setAttribute("aria-pressed", on.has(l.key));
+    render();
+  };
+  filters.append(b);
+}
+render();
+
+const total = changes.features.reduce((a, f) => a + f.properties.area_ha, 0);
+document.getElementById("summary").textContent = changes.features.length
+  ? `This area has ${changes.features.length} ${changes.features.length === 1 ? "change" : "changes"} covering ${ha(total)} ha, and ${drawn.length} flood-control ${drawn.length === 1 ? "project" : "projects"} near the coast.`
+  : `No change was found in this area. ${drawn.length} flood-control ${drawn.length === 1 ? "project sits" : "projects sit"} near the coast.`;
+</script>
+</body>
+</html>

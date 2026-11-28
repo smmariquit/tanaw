@@ -68,8 +68,8 @@ def test_a_small_pond_is_not_coast():
 def test_pin_labels():
     big = detect.SMALL_BUDGET * 2
     assert detect.label_pin(50, "CONSTRUCTION OF DIKE", big) == "change seen"
-    assert detect.label_pin(900, "CONSTRUCTION OF DRAINAGE SYSTEM", big) == "too small to see at 10 m"
-    assert detect.label_pin(900, "CONSTRUCTION OF DIKE", 5_000_000) == "too small to see at 10 m"
+    assert detect.label_pin(900, "CONSTRUCTION OF DRAINAGE SYSTEM", big) == "too small to see at 10 meters"
+    assert detect.label_pin(900, "CONSTRUCTION OF DIKE", 5_000_000) == "too small to see at 10 meters"
     assert detect.label_pin(900, "CONSTRUCTION OF DIKE", big) == "no change seen"
     assert detect.label_pin(None, "CONSTRUCTION OF DIKE", big) == "no change seen"
     assert detect.label_pin(150, "DRAINAGE", None) == "change seen"

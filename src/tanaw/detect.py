@@ -5,9 +5,9 @@ import numpy as np
 from scipy import ndimage as ndi
 
 PIXEL_M = 10
-LABELS = ("change seen", "no change seen", "too small to see at 10 m")
+LABELS = ("change seen", "no change seen", "too small to see at 10 meters")
 
-# Kinds of work that are narrower than one 10 m pixel or that repair what's already there.
+# Kinds of work that are narrower than one 10 meter pixel or that repair what's already there.
 SMALL_KINDS = re.compile(
     r"DRAIN|CULVERT|CANAL|CREEK|SLOPE PROTECTION|REVETMENT|SHEET ?PIL|GROUNDSILL|PUMP|GATE|"
     r"RIPRAP|REHABILIT|REPAIR|MAINTENANCE|DESILT|DECLOG|IMPROVEMENT|WIDENING",
@@ -102,5 +102,5 @@ def label_pin(dist_to_change_m, description, budget, pin_m=200):
     if dist_to_change_m is not None and dist_to_change_m <= pin_m:
         return "change seen"
     if SMALL_KINDS.search(description or "") or not budget or budget < SMALL_BUDGET:
-        return "too small to see at 10 m"
+        return "too small to see at 10 meters"
     return "no change seen"

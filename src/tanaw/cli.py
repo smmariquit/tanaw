@@ -190,7 +190,7 @@ def write_preview(path, stack, labels, sea, pins, grid, to_utm, changes):
     for c in changes:
         dirs[labels == c["id"]] = 1 if c["direction"] == "water to land" else 2
     ax[2].imshow(np.ma.masked_equal(dirs, 0), cmap="autumn", extent=ext, vmin=0.5, vmax=2.5, interpolation="nearest")
-    colors = {"change seen": "red", "no change seen": "black", "too small to see at 10 m": "gray"}
+    colors = {"change seen": "red", "no change seen": "black", "too small to see at 10 meters": "gray"}
     for p in pins:
         x, y = to_utm(*p["geometry"]["coordinates"])
         ax[2].plot(x, y, "o", ms=3, color=colors[p["properties"]["label"]])

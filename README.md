@@ -1,6 +1,6 @@
 # Tanaw
 
-Tanaw finds land change of 0.5 ha or more along a coast on Sentinel-2 imagery, dates the change to a year, and lists nearby DPWH flood-control project pins. Each pin gets one label, "change seen", "no change seen" or "too small to see at 10 m". The labels describe what the imagery shows near a pin. They don't say what the project did or didn't do.
+Tanaw finds land change of 0.5 ha or more along a coast on Sentinel-2 imagery, dates the change to a year, and lists nearby DPWH flood-control project pins. Each pin gets one label, "change seen", "no change seen" or "too small to see at 10 meters" (one satellite pixel is about 10 meters wide, so narrower work can't be seen). The labels describe what the imagery shows near a pin. They don't say what the project did or didn't do.
 
 This is a first working version. It runs on one bounding box at a time. The demo run is live at https://tanaw.stimmie.dev.
 
@@ -27,7 +27,7 @@ The demo covers 120.94 to 121.03 E and 14.46 to 14.55 N, about 9.7 km by 10 km, 
 
 ## Method
 
-1. Search the Earth Search STAC catalog (`sentinel-2-l2a`, cloud cover under 50 percent) and read the green, NIR, SWIR1 and scene classification bands as COG windows on a 10 m UTM grid.
+1. Search the Earth Search STAC catalog (`sentinel-2-l2a`, cloud cover under 50 percent) and read the green, NIR, SWIR1 and scene classification bands as COG windows on a 10 meter UTM grid.
 2. Mask nodata and scene classes 0, 1, 3, 8, 9, 10 and 11 (nodata, saturated, cloud shadow, cloud, cirrus and snow), grown by two pixels.
 3. Compute MNDWI, (green - SWIR1) / (green + SWIR1), per scene, and keep the NIR reflectance next to it. Take the median per pixel for the before period, each year in between and the after period. A pixel needs at least three clear looks.
 4. Call a pixel water when MNDWI is above 0.
@@ -55,12 +55,12 @@ Only pins within 1,000 m of the before-period coastline get a label (`--coast-di
 A pin gets the first label that fits.
 
 1. "change seen" if a change polygon lies within 200 m of the pin.
-2. "too small to see at 10 m" if the description names work that's usually narrower than a pixel or that repairs what's already there (drainage, culvert, canal, creek, slope protection, revetment, sheet piling, groundsill, pump, gate, riprap, rehabilitation, repair, maintenance, desilting, declogging, improvement, widening), or if the budget is under 100 million pesos or missing.
+2. "too small to see at 10 meters" if the description names work that's usually narrower than a pixel or that repairs what's already there (drainage, culvert, canal, creek, slope protection, revetment, sheet piling, groundsill, pump, gate, riprap, rehabilitation, repair, maintenance, desilting, declogging, improvement, widening), or if the budget is under 100 million pesos or missing.
 3. "no change seen" for every other pin.
 
 Limits of the rule.
 
-- The keyword and budget test is a guess about size. A large budget can still pay for a thin structure, and a small budget can pay for something wide. Most flood-control work lands in "too small to see at 10 m" under this rule.
+- The keyword and budget test is a guess about size. A large budget can still pay for a thin structure, and a small budget can pay for something wide. Most flood-control work lands in "too small to see at 10 meters" under this rule.
 - "No change seen" only means the imagery shows no 0.5 ha change within 200 m. It doesn't say the work wasn't built.
 - "Change seen" can come from something other than the project, such as a nearby reclamation.
 - The dataset's coordinates aren't checked. Some pins may sit away from the real site.

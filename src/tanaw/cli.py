@@ -26,7 +26,11 @@ DEFAULT_PINS = "data/dpwh_transparency_data.parquet"
 BAD_SCL = [0, 1, 3, 8, 9, 10, 11]  # nodata, saturated, cloud shadow, cloud, cirrus, snow
 PIN_FIELDS = ["contractId", "description", "category", "status", "budget", "amountPaid", "progress",
               "contractor", "startDate", "completionDate", "infraYear", "programName", "sourceOfFunds"]
-MAP_FIELDS = ("contractId", "description", "status", "budget", "infraYear", "label", "distance_to_change_m")
+MAP_FIELDS = ("contractId", "description", "status", "budget", "infraYear", "label", "distance_to_change_m", "shots")
+SHOT_PX = 60  # a 600 meter square at 10 meters a pixel
+SHOT_PAD = 2  # extra pixels read on each side so the cloud mask can grow past the edge
+SHOT_ZOOM = 4
+SHOT_MAX_GAP = 0.2  # skip a year when more than this share of the picture has fewer than 3 clear looks
 
 
 def grid_for(bbox):
@@ -69,15 +73,80 @@ def scene_index(item, grid, cache):
     return out
 
 
-def period_composite(client, bbox, start, end, max_cloud, grid, cache):
+def search(client, bbox, start, end, max_cloud):
     items = list(client.search(collections=["sentinel-2-l2a"], bbox=bbox, datetime=f"{start}/{end}",
                                query={"eo:cloud_cover": {"lt": max_cloud}}).items())
-    items = [i for i in items if i.assets["green"].href.startswith("https://")]  # a few scenes only have requester-pays JP2
+    return [i for i in items if i.assets["green"].href.startswith("https://")]  # a few scenes only have requester-pays JP2
+
+
+def period_composite(client, bbox, start, end, max_cloud, grid, cache):
+    items = search(client, bbox, start, end, max_cloud)
     with ThreadPoolExecutor(8) as pool:
         scenes = list(pool.map(lambda i: scene_index(i, grid, cache), items))
     scenes = [x.astype(np.float32) for x in scenes if np.mean(~np.isnan(x[0])) >= 0.3]
     print(f"{start}..{end}: {len(scenes)} usable scenes of {len(items)} found")
     return detect.composite(np.stack(scenes)), len(scenes)
+
+
+def year_ranges(years, before, after):
+    """The date range each yearly composite uses. In-between years reuse the months of the before range."""
+    return [before if y == years[0] else after if y == years[-1] else (f"{y}{before[0][4:]}", f"{y}{before[1][4:]}")
+            for y in years]
+
+
+def window_grid(x, y, crs, px=SHOT_PX + 2 * SHOT_PAD):
+    """A px by px grid of 10 meter pixels around the UTM point (x, y), aligned to the 10 meter grid."""
+    left = math.floor(x / 10) * 10 - px // 2 * 10
+    top = math.ceil(y / 10) * 10 + px // 2 * 10
+    return dict(crs=crs, transform=from_origin(left, top, 10, 10), width=px, height=px)
+
+
+def scene_rgb(item, grid, cache):
+    """Red, green and blue reflectance for one scene on a small grid, shape (3, H, W), NaN where masked like scene_index."""
+    t = grid["transform"]
+    f = cache / f"{item.id}-{int(t.c)}-{int(t.f)}-rgb.npy"
+    if f.exists():
+        return np.load(f)
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", AWS_NO_SIGN_REQUEST="YES",
+                      GDAL_HTTP_USERAGENT="tanaw-dev", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif"):
+        bands = [read_band(item, n, grid, Resampling.bilinear) for n in ("red", "green", "blue")]
+        scl, _, _ = read_band(item, "scl", grid, Resampling.nearest)
+    bad = ndi.binary_dilation(np.isin(scl, BAD_SCL), iterations=2) | np.any([dn == 0 for dn, _, _ in bands], axis=0)
+    out = np.stack([dn * scale + offset for dn, scale, offset in bands])
+    out[:, bad] = np.nan
+    out = out.astype(np.float16)
+    np.save(f, out)
+    return out
+
+
+def write_shots(client, pins, years, ranges, a, grid_crs, to_utm, cache, out):
+    """One true-color JPEG per year for each pin that has a change label. Returns {contractId: [years with a picture]}."""
+    by_year = {y: search(client, a.bbox, *rng, a.max_cloud) for y, rng in zip(years, ranges)}
+    made = {}
+    for p in pins:
+        if p["properties"]["label"] == detect.LABELS[2]:
+            continue
+        cid, (lon, lat) = p["properties"]["contractId"], p["geometry"]["coordinates"]
+        grid = window_grid(*to_utm(lon, lat), grid_crs)
+        point, made[cid] = Point(lon, lat), []
+        for y in years:
+            items = [i for i in by_year[y] if shape(i.geometry).contains(point)]
+            with ThreadPoolExecutor(8) as pool:
+                scenes = list(pool.map(lambda i: scene_rgb(i, grid, cache), items))
+            scenes = [x.astype(np.float32) for x in scenes if np.mean(~np.isnan(x[0])) >= 0.3]
+            img = detect.composite(np.stack(scenes))[:, SHOT_PAD:-SHOT_PAD, SHOT_PAD:-SHOT_PAD] if scenes else None
+            if img is None or np.isnan(img[0]).mean() > SHOT_MAX_GAP:
+                print(f"{cid} {y}: no picture, {len(scenes)} usable scenes")
+                continue
+            rgb = detect.true_color(img, SHOT_ZOOM)
+            path = out / "shots" / cid / f"{y}.jpg"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with rasterio.open(path, "w", driver="JPEG", width=rgb.shape[1], height=rgb.shape[0], count=3,
+                               dtype="uint8", quality=80) as dst:
+                dst.write(rgb.transpose(2, 0, 1))
+            made[cid].append(y)
+            print(f"{cid} {y}: {len(scenes)} scenes, {path.stat().st_size / 1024:.0f} KB")
+    return made
 
 
 def pins_in(path, bbox):
@@ -106,16 +175,8 @@ def run(a):
     cache.mkdir(parents=True, exist_ok=True)
     client = Client.open(STAC, headers={"User-Agent": "tanaw-dev"})
 
-    stack = []
-    for y in years:
-        if y == y0:
-            rng = a.before
-        elif y == y1:
-            rng = a.after
-        else:
-            rng = (f"{y}{a.before[0][4:]}", f"{y}{a.before[1][4:]}")
-        stack.append(period_composite(client, bbox, *rng, a.max_cloud, grid, cache)[0])
-    stack = np.stack(stack)
+    ranges = year_ranges(years, a.before, a.after)
+    stack = np.stack([period_composite(client, bbox, *rng, a.max_cloud, grid, cache)[0] for rng in ranges])
 
     changes, labels, sea = detect.find_changes(stack[:, 0], years, min_ha=a.min_ha, coast_m=a.coast_dist,
                                                nir_stack=stack[:, 1], nir_water=a.nir_water, pond_ha=a.pond_ha)
@@ -151,9 +212,13 @@ def run(a):
                      label=detect.label_pin(dist, r.description, budget, a.pin_dist),
                      distance_to_change_m=None if dist is None else round(dist),
                      nearest_change_id=near["id"] if near else None,
-                     nearest_change_first_year=near["first_year"] if near else None)
+                     nearest_change_first_year=near["first_year"] if near else None, shots=[])
         pins.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [r.longitude, r.latitude]},
                      "properties": props})
+    if a.shots:
+        made = write_shots(client, pins, years, ranges, a, grid["crs"], to_utm, cache, out)
+        for p in pins:
+            p["properties"]["shots"] = made.get(p["properties"]["contractId"], [])
     pfc = {"type": "FeatureCollection", "features": pins}
     (out / "pins.geojson").write_text(json.dumps(pfc))
     counts = pd.Series([p["properties"]["label"] for p in pins]).value_counts()
@@ -212,5 +277,6 @@ def main():
     p.add_argument("--nir-water", type=float, default=0.1, help="NIR reflectance that splits water (below) from land (above)")
     p.add_argument("--pond-ha", type=float, default=10, help="ignore water bodies smaller than this many hectares")
     p.add_argument("--pin-dist", type=float, default=200, help="metres from a pin to a change polygon")
+    p.add_argument("--shots", action="store_true", help="also write a true-color picture per year for pins that have a change label to out/shots")
     p.add_argument("--preview", action="store_true", help="also write out/check.png (needs matplotlib)")
     run(p.parse_args())

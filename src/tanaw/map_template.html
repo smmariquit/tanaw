@@ -87,6 +87,21 @@
   .pop dt:first-child { margin-top: 0; }
   .pop dd { margin: 0; overflow-wrap: anywhere; }
 
+  .shots { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s1); }
+  .shot { display: grid; gap: 2px; padding: 0; border: 0; background: none; text-align: center; font-size: 12.5px; }
+  .shot img { display: block; width: 64px; height: 64px; background: var(--surface-2); outline: 1px solid var(--rule); outline-offset: -1px; }
+  .shot:hover img { outline-color: var(--ink); }
+  .shots-note { flex-basis: 100%; margin: 0; font-size: 12.5px; color: var(--ink-3); }
+  #viewer { width: min(92vw, 520px); padding: var(--s4); border: 1px solid var(--ink); border-radius: 2px; color: var(--ink); background: var(--surface); }
+  #viewer::backdrop { background: oklch(22% 0.015 240 / 0.55); }
+  #viewer img { display: block; width: 100%; aspect-ratio: 1; background: var(--surface-2); }
+  #viewer p { margin: var(--s3) 0; }
+  #viewer .bar { display: flex; gap: var(--s2); }
+  #viewer .bar button { min-height: 34px; padding: 0 var(--s3); border: 1px solid var(--rule); background: var(--surface); }
+  #viewer .bar button:hover:not(:disabled) { border-color: var(--ink); }
+  #viewer .bar button:disabled { cursor: default; color: var(--ink-3); }
+  #viewer .bar .close { margin-left: auto; }
+
   @media (max-width: 760px) {
     html, body { height: auto; }
     body { display: flex; flex-direction: column; }
@@ -118,11 +133,23 @@
   <p class="note">“No change seen” means the images show no change of 0.5 hectares or more close to the project. It doesn’t mean the work wasn’t built.</p>
   <p class="note">Project locations come from the DPWH data as published. Some may sit away from the real site.</p>
 
+  <p class="note">Projects that get “change seen” or “no change seen” also get a picture for each year. The other projects are too small to see, so a picture of them would show nothing. Each picture shows a square about 600 meters wide, in true color, from images taken between January and April. One pixel is 10 meters, so the pictures are blurry. They show land and water change only, not the project itself.</p>
+
   <h2>Sources</h2>
-  <p class="note">The satellite images are Copernicus Sentinel-2 images, from Earth Search. The basemap is from OpenStreetMap contributors. The projects come from the <a href="https://huggingface.co/datasets/bettergovph/dpwh-transparency-data">BetterGov DPWH data</a>, which is CC0.</p>
+  <p class="note">The satellite images are Copernicus Sentinel-2 images, from Earth Search. The yearly pictures contain modified Copernicus Sentinel data, __YEARS__. The basemap is from OpenStreetMap contributors. The projects come from the <a href="https://huggingface.co/datasets/bettergovph/dpwh-transparency-data">BetterGov DPWH data</a>, which is CC0.</p>
   <p class="note">The method and the code are on <a href="https://github.com/smmariquit/tanaw">GitHub</a>, under the MIT license.</p>
 </main>
 <div id="map" role="region" aria-label="Map of land changes and flood-control projects"></div>
+
+<dialog id="viewer" aria-label="Yearly picture">
+  <img id="viewer-img" alt="">
+  <p id="viewer-cap"></p>
+  <div class="bar">
+    <button type="button" id="viewer-prev">Earlier year</button>
+    <button type="button" id="viewer-next">Later year</button>
+    <button type="button" class="close" id="viewer-close">Close</button>
+  </div>
+</dialog>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
@@ -158,8 +185,52 @@ const LABELS = [
 
 function popup(rows) {
   const box = el("div", "pop"), dl = el("dl");
-  for (const [k, v] of rows) if (v != null && v !== "") dl.append(el("dt", null, k), el("dd", null, String(v)));
+  for (const [k, v] of rows) {
+    if (v == null || v === "") continue;
+    const dd = el("dd");
+    v instanceof Node ? dd.append(v) : dd.textContent = String(v);
+    dl.append(el("dt", null, k), dd);
+  }
   box.append(dl);
+  return box;
+}
+
+// Yearly pictures: a strip in the popup, and a larger view with one picture at a time
+const viewer = document.getElementById("viewer");
+const viewerImg = document.getElementById("viewer-img");
+const prev = document.getElementById("viewer-prev"), next = document.getElementById("viewer-next");
+const shotUrl = (p, y) => `shots/${p.contractId}/${y}.jpg`;
+let current = { p: null, i: 0 };
+function showShot(p, i) {
+  current = { p, i };
+  viewerImg.src = shotUrl(p, p.shots[i]);
+  viewerImg.alt = `Satellite picture of the area around project ${p.contractId} in ${p.shots[i]}`;
+  document.getElementById("viewer-cap").textContent = `${p.shots[i]}, true color, about 600 meters wide`;
+  prev.disabled = i === 0;
+  next.disabled = i === p.shots.length - 1;
+  if (!viewer.open) viewer.showModal();
+}
+prev.onclick = () => showShot(current.p, current.i - 1);
+next.onclick = () => showShot(current.p, current.i + 1);
+document.getElementById("viewer-close").onclick = () => viewer.close();
+viewer.onclick = e => { if (e.target === viewer) viewer.close(); };
+viewer.onkeydown = e => {
+  if (e.key === "ArrowLeft" && !prev.disabled) prev.click();
+  if (e.key === "ArrowRight" && !next.disabled) next.click();
+};
+function strip(p) {
+  const box = el("div", "shots");
+  p.shots.forEach((y, i) => {
+    const b = el("button", "shot"), img = el("img");
+    b.type = "button";
+    img.src = shotUrl(p, y);
+    img.alt = `${y} picture of the area`;
+    img.loading = "lazy";
+    b.append(img, el("span", "num", y));
+    b.onclick = () => showShot(p, i);
+    box.append(b);
+  });
+  box.append(el("p", "shots-note", "Click a picture to see it larger."));
   return box;
 }
 
@@ -193,11 +264,12 @@ const markerStyle = {
 const drawn = [...pins.features].sort((a, b) => order[b.properties.label] - order[a.properties.label]).map(f => {
   const p = f.properties, [lon, lat] = f.geometry.coordinates;
   const marker = L.circleMarker([lat, lon], markerStyle[p.label]).bindPopup(popup([
-    ["Label", LABELS[order[p.label]].text], ["Project description", p.description], ["Status", p.status],
+    ["Label", LABELS[order[p.label]].text], ["Pictures by year", p.shots && p.shots.length ? strip(p) : null],
+    ["Project description", p.description], ["Status", p.status],
     ["Year", p.infraYear], ["Budget", php(p.budget)],
     ["Distance to the nearest change", p.distance_to_change_m == null ? null : p.distance_to_change_m.toLocaleString("en-US") + " meters"],
     ["Contract ID", p.contractId],
-  ]));
+  ]), { maxHeight: Math.round(innerHeight * 0.75) });
   return { p, marker };
 });
 
@@ -218,7 +290,7 @@ function render() {
     text.append(el("span", "desc", sentence(p.description)),
       el("span", "meta num", [p.status, p.infraYear, php(p.budget)].filter(Boolean).join(", ")));
     b.append(el("span", "dot mark " + LABELS[order[p.label]].cls), text);
-    b.onclick = () => { map.setView(marker.getLatLng(), Math.max(map.getZoom(), 15)); marker.openPopup(); };
+    b.onclick = () => { map.setView(marker.getLatLng(), Math.max(map.getZoom(), 15), { animate: false }); marker.openPopup(); };
     const li = el("li");
     li.append(b);
     pinList.append(li);

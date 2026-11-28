@@ -46,6 +46,14 @@ def coast_distance_m(sea):
     return np.where(sea, ndi.distance_transform_edt(sea), ndi.distance_transform_edt(~sea)) * PIXEL_M
 
 
+def true_color(rgb, zoom=1, gain=3.5):
+    """Reflectance (3, H, W) to an 8 bit picture (H*zoom, W*zoom, 3). Unobserved pixels come out mid gray."""
+    img = np.clip(np.nan_to_num(rgb, nan=0.5 / gain) * gain, 0, 1)
+    if zoom > 1:
+        img = np.clip(ndi.zoom(img, (1, zoom, zoom), order=3), 0, 1)
+    return (img.transpose(1, 2, 0) * 255).round().astype(np.uint8)
+
+
 def first_year(water_stack, valid_stack, after_water, years):
     """First year from which the pixel stays in its final (after) state. Unobserved years don't break a run."""
     match = (water_stack == after_water) | ~valid_stack

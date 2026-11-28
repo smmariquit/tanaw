@@ -73,3 +73,15 @@ def test_pin_labels():
     assert detect.label_pin(900, "CONSTRUCTION OF DIKE", big) == "no change seen"
     assert detect.label_pin(None, "CONSTRUCTION OF DIKE", big) == "no change seen"
     assert detect.label_pin(150, "DRAINAGE", None) == "change seen"
+
+
+def test_true_color_fills_gaps_and_scales():
+    rgb = np.full((3, 4, 4), 0.1, np.float32)
+    rgb[:, 0, 0] = np.nan
+    rgb[:, 1, 1] = 0.9  # brighter than the stretch, so it clips
+    img = detect.true_color(rgb)
+    assert img.shape == (4, 4, 3) and img.dtype == np.uint8
+    assert tuple(img[0, 0]) == (128, 128, 128)
+    assert tuple(img[1, 1]) == (255, 255, 255)
+    assert tuple(img[2, 2]) == (89, 89, 89)
+    assert detect.true_color(rgb, zoom=4).shape == (16, 16, 3)

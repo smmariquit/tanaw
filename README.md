@@ -13,13 +13,13 @@ uv run tanaw --bbox 120.94 14.46 121.03 14.55 \
 uv run pytest
 ```
 
-The run writes three files to `out/`. With `--preview` it also writes `out/check.png`, which shows the before and after water masks, the change polygons and the pins.
+The run writes three files to `out/`. With `--preview` it also writes `out/check.png`, which shows the before and after water masks, the change polygons and the pins. With `--shots` it also writes the yearly pictures to `out/shots/` (see "Yearly pictures").
 
 - `changes.geojson` has one polygon per change, with `area_ha`, `direction` and `first_year`.
 - `pins.geojson` has one point per pin, with its label, `distance_to_change_m`, the nearest change polygon and the project fields from the export, keyed by `contractId`.
-- `map.html` is a static Leaflet page with both layers over an OpenStreetMap basemap. It carries only the pin fields it shows. It needs a network connection to load Leaflet and the tiles. `site/index.html` is the demo's copy of this page.
+- `map.html` is a static Leaflet page with both layers over an OpenStreetMap basemap. It carries only the pin fields it shows. It needs a network connection to load Leaflet and the tiles. `site/index.html` is the demo's copy of this page, and `site/shots/` holds its pictures. To refresh the demo, run with `--shots` and copy `out/map.html` to `site/index.html` and `out/shots/` to `site/shots/`.
 
-The first run downloads about 600 MB of Sentinel-2 windows into `.cache/`, which git ignores. Later runs reuse it. Each date range has to sit inside one calendar year, and the yearly composites reuse the "before" months for every year in between.
+The first run downloads about 600 MB of Sentinel-2 windows into `.cache/`, which git ignores. `--shots` adds small windows for each pin, and the demo's took about 15 minutes on a first run. Later runs reuse it. Each date range has to sit inside one calendar year, and the yearly composites reuse the "before" months for every year in between.
 
 ## Demo area
 
@@ -35,6 +35,19 @@ The demo covers 120.94 to 121.03 E and 14.46 to 14.55 N, about 9.7 km by 10 km, 
 6. A change is water in the before period and land in the after period, or the reverse. A pixel only counts in its before and after state when NIR agrees with MNDWI, so water has NIR reflectance of 0.1 or less and land has more than 0.1 (`--nir-water`). Open water in these composites stays under about 0.07. Sediment plumes, mud and bright roofs read as land or water in MNDWI alone but fall in between, so they're left out. Water bodies smaller than 10 ha (`--pond-ha`) are treated as ponds, not coast, and changes that start or end in them are ignored. Remove specks with a 3 by 3 opening, group pixels into patches, and keep patches of 0.5 ha or more with at least one pixel within 1000 m of the coastline. The whole patch is kept, so a reclaimed island that runs farther out isn't cut.
 7. The first year of a pixel is the first yearly composite from which it stays in its final state. A patch gets the median of its pixels.
 8. Distances from pins to change polygons are measured in UTM metres.
+
+## Yearly pictures
+
+A pin labeled "change seen" or "no change seen" opens a strip of true-color pictures in its popup, one per year of the run, and a click shows one larger. Pins labeled "too small to see at 10 meters" get none, because a 10 meter pixel shows nothing of them.
+
+With `--shots`, each such pin gets a 60 by 60 pixel window, about 600 meters square, centered on the pin. For each year the run reads the red, green, blue and scene classification bands of that window only, from the same date range as the year's composite and with the same rules as the Method. Scenes need cloud cover under 50 percent, cloudy, shadowed and saturated pixels are masked (grown by two pixels), and a pixel needs at least three clear looks. The picture is the per-pixel median, stretched with a fixed gain and enlarged four times by cubic interpolation. A year is skipped when more than 20 percent of its window has fewer than three clear looks. Each JPEG is 240 pixels square and about 5 to 9 KB. The demo's six pins have 42 pictures, 292 KB in all.
+
+Limits of the pictures.
+
+- One pixel is 10 meters, so the pictures are blurry. Enlarging them adds no detail.
+- They show land and water change only. Narrow work such as a drain, a wall or a road cut isn't visible.
+- A median can mix scenes from different tides and dates between January and April, so a shoreline can shift between years without any change on the ground.
+- The window is built from the pin's published coordinates, which may sit away from the real site.
 
 ## Pin source
 
@@ -67,7 +80,7 @@ Limits of the rule.
 
 ## Data sources and licenses
 
-- Sentinel-2 L2A from the Earth Search STAC catalog at https://earth-search.aws.element84.com/v1. The data is Copernicus Sentinel data, free and open under the Copernicus terms.
+- Sentinel-2 L2A from the Earth Search STAC catalog at https://earth-search.aws.element84.com/v1. The data is Copernicus Sentinel data, free and open under the Copernicus terms. The yearly pictures are modified Copernicus Sentinel data, and the page says so.
 - OpenStreetMap tiles for the basemap in `map.html`, with data under ODbL by OpenStreetMap contributors.
 - BetterGov DPWH data under CC0 1.0, as above.
 
